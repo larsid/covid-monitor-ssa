@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import http.client
 import json
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -21,11 +23,19 @@ class _CacheItem:
 class CovidAPIClient:
     """HTTP client that talks to a COVID statistics API."""
 
-    def __init__(self, base_url: str, timeout: float = 10.0, cache_ttl: int = 600) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        timeout: float = 10.0,
+        cache_ttl: int = 600,
+        *,
+        source_ip: Optional[str] = None,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.cache_ttl = cache_ttl
         self._cache: Dict[tuple[Any, ...], _CacheItem] = {}
+        self._opener = _build_source_ip_opener(source_ip) if source_ip else None
 
     def get_summary(self, use_cache: bool = True) -> Dict[str, Any]:
         return self._cached_get(("summary",), "summary", use_cache=use_cache)
@@ -55,8 +65,13 @@ class CovidAPIClient:
     def _request(self, path: str) -> Any:
         url = f"{self.base_url}/{path.lstrip('/')}"
         request = urllib.request.Request(url, headers={"Accept": "application/json"})
+        opener = self._opener
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            if opener is None:
+                http_response = urllib.request.urlopen(request, timeout=self.timeout)
+            else:
+                http_response = opener.open(request, timeout=self.timeout)
+            with http_response as response:
                 if response.status != 200:
                     raise CovidAPIError(
                         f"COVID API returned unexpected status {response.status} for {path}"
@@ -89,3 +104,42 @@ class CovidAPIClient:
             return
 
         self._cache[key] = _CacheItem(time.monotonic() + self.cache_ttl, payload)
+
+
+def _build_source_ip_opener(source_ip: str) -> urllib.request.OpenerDirector:
+    source_address = (source_ip, 0)
+    handlers = [
+        _SourceAddressHTTPHandler(source_address),
+        _SourceAddressHTTPSHandler(source_address),
+    ]
+    return urllib.request.build_opener(*handlers)
+
+
+class _SourceAddressHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, source_address: tuple[str, int]) -> None:
+        super().__init__()
+        self._source_address = source_address
+
+    def http_open(self, req):  # type: ignore[override]
+        return self.do_open(self._make_connection, req)
+
+    def _make_connection(self, host, timeout=socket._GLOBAL_DEFAULT_TIMEOUT):
+        return http.client.HTTPConnection(host, timeout=timeout, source_address=self._source_address)
+
+
+class _SourceAddressHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, source_address: tuple[str, int]) -> None:
+        super().__init__()
+        self._source_address = source_address
+
+    def https_open(self, req):  # type: ignore[override]
+        return self.do_open(self._make_connection, req)
+
+    def _make_connection(self, host, timeout=socket._GLOBAL_DEFAULT_TIMEOUT):
+        return http.client.HTTPSConnection(
+            host,
+            timeout=timeout,
+            source_address=self._source_address,
+            context=self._context,
+            check_hostname=self._check_hostname,
+        )

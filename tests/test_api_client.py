@@ -74,3 +74,33 @@ def test_network_error(monkeypatch):
     client = CovidAPIClient("https://example.com", timeout=5, cache_ttl=0)
     with pytest.raises(CovidAPIError):
         client.get_summary(use_cache=False)
+
+
+def test_source_ip_opener(monkeypatch):
+    captured: dict[str, Any] = {}
+
+    class DummyOpener:
+        def open(self, req: request.Request, timeout: float):
+            captured["url"] = req.full_url
+            captured["timeout"] = timeout
+            return DummyHTTPResponse(200, {"value": 1})
+
+    def fake_builder(source_ip: str):
+        captured["source_ip"] = source_ip
+        return DummyOpener()
+
+    monkeypatch.setattr("covid_client.api._build_source_ip_opener", fake_builder)
+
+    client = CovidAPIClient(
+        "https://example.com",
+        timeout=5,
+        cache_ttl=0,
+        source_ip="10.0.0.5",
+    )
+
+    assert client.get_summary(use_cache=False) == {"value": 1}
+    assert captured == {
+        "source_ip": "10.0.0.5",
+        "url": "https://example.com/summary",
+        "timeout": 5,
+    }

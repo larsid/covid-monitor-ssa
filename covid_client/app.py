@@ -171,16 +171,23 @@ def _delta(previous, current) -> int | None:
 
 def create_app(config: Dict[str, any] | None = None) -> CovidDashboardApp:
     config = config or {}
-    env_base_url = os.environ.get("COVID_API_BASE_URL", "https://api.covid19api.com")
+    env_base_url = os.environ.get("COVID_APP_API_URL", "https://127.0.0.1:8000")
     env_timeout = float(os.environ.get("COVID_API_TIMEOUT", 10))
     env_cache_ttl = int(os.environ.get("COVID_CACHE_TTL", 600))
+    env_source_ip = os.environ.get("BIND_IP")
 
-    base_url = config.get("COVID_API_BASE_URL", env_base_url)
+    base_url = config.get("COVID_APP_API_URL", env_base_url)
     timeout = config.get("COVID_API_TIMEOUT", env_timeout)
     cache_ttl = config.get("COVID_CACHE_TTL", env_cache_ttl)
+    source_ip = config.get("BIND_IP", env_source_ip)
 
     def factory() -> CovidAPIClient:
-        return CovidAPIClient(base_url=base_url, timeout=timeout, cache_ttl=cache_ttl)
+        return CovidAPIClient(
+            base_url=base_url,
+            timeout=timeout,
+            cache_ttl=cache_ttl,
+            source_ip=source_ip,
+        )
 
     app = CovidDashboardApp(factory, data_source=base_url)
     return app
